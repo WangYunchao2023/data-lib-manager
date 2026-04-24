@@ -1,0 +1,213 @@
+---
+name: data-lib-manager
+version: 1.0.0
+version_date: 2026-04-24
+description: |
+  药品数据信息库管理与检索工具。
+  功能：索引构建 → 多维度检索（批号/药物/检测项/文件类型）→ 自动触发 graphify 图谱更新
+  触发条件：用户提到"查药品库"、"找某批号"、"查某药物检测数据"、"药品数据信息库检索"时使用。
+---
+
+# SKILL.md - 药品数据信息库管理器 (v1.0.0)
+
+> 本 Skill 是「药品数据信息库」的核心管理工具。
+> 负责：自动索引构建 + 多维度检索 + 图谱自动更新。
+> **不负责内容写入**——内容由其它 Agent/Skill 写入指定位置后，触发本skill更新索引。
+
+---
+
+## 目录结构
+
+```
+药品数据信息库/
+├── data_index.json              ← 全局索引（核心检索依据）
+├── graphify-out/                ← 知识图谱
+│   └── graph.json               ← 可查询关系图谱
+└── [动态分类目录]                ← 由其它Agent写入
+    ├── 非临床研究/
+    ├── 跟检数据/
+    ├── 申报沟通/
+    └── 样品制备信息/
+```
+
+---
+
+## 索引结构 (data_index.json)
+
+```json
+{
+  "version": "1.0.0",
+  "last_full_scan": "2026-04-24T18:00:00+08:00",
+  "kb_root": "/home/wangyc/Documents/工作/0 库/药品数据信息库",
+  "total_files": 12,
+  "total_batches": 3,
+  "entries": [
+    {
+      "id": "entry_xxxxxx",
+      "drug": "黄体酮",
+      "product": "预灌封注射液",
+      "study_type": "跟检数据",
+      "file_path": ".../黄体酮预灌封注射液/有关物质/xxx.xlsx",
+      "relative_path": "跟检数据/黄体酮预灌封注射液/有关物质/xxx.xlsx",
+      "file_type": "excel",
+      "file_ext": ".xlsx",
+      "file_size_kb": 1024,
+      "last_modified": "2026-04-24T10:30:00+08:00",
+      "content_hash": "sha256:...",
+      "batches": ["LMS002"],
+      "title": "黄体酮预灌封注射液-有关物质跟检数据汇总",
+      "summary": "工作表: 汇总, 原始数据 | 列头: 批号, 有关物质(%), ...",
+      "keywords": ["LMS002", "黄体酮", "预灌封注射液"],
+      "sheets_or_fields": ["汇总", "原始数据"]
+    }
+  ],
+  "batch_index": {
+    "LMS002": {
+      "batch_no": "LMS002",
+      "drug": "黄体酮",
+      "product": "预灌封注射液",
+      "files": [
+        {"file_path": "...", "file_name": "...", "study_type": "跟检数据", "file_type": "excel"}
+      ],
+      "test_items": ["有关物质", "含量"],
+      "dates": ["20260407", "20260408", "20260420", ...]
+    }
+  }
+}
+```
+
+---
+
+## 多维度检索能力
+
+| 检索维度 | 示例 | 说明 |
+|---------|------|------|
+| **--batch** | `--batch LMS002` | 按批号查全量信息（核心） |
+| **--drug** | `--drug 黄体酮` | 按药物名筛选 |
+| **--type** | `--type 跟检数据` | 按研究类型筛选 |
+| **--test-item** | `--test-item 有关物质` | 按检测项目筛选 |
+| **--file-type** | `--file-type excel` | 按文件类型筛选 |
+| **--query** | `--query HPLC` | 全文关键词检索 |
+| **--list-batches** | | 列出所有批次 |
+| **--list-all** | | 列出所有文件 |
+| **--stat** | | 显示统计信息 |
+
+### 批号优先检索（最常用场景）
+
+```bash
+# 查某批号所有相关信息
+python3 data_lib_manager.py --batch LMS002
+
+# 输出：
+# 批号 LMS002 | 黄体酮预灌封注射液
+# ─────────────────────────────
+# 处方:  有 → LMS002处方.xlsx
+# 制备:  有 → LMS002制备工艺.docx
+# 有关物质: 符合规定（6次检测，20260407-20260423）
+# 含量:    99.2%-101.5%（2次检测）
+```
+
+```bash
+# 查某药物所有批次
+python3 data_lib_manager.py --drug 黄体酮 --list-batches
+
+# 查某检测项跨批次对比
+python3 data_lib_manager.py --drug 黄体酮 --test-item 有关物质 --cross-batches
+```
+
+---
+
+## 索引更新触发机制
+
+### 自动触发（推荐）
+
+其它 Agent/Skill 在写入文件后，调用：
+
+```bash
+python3 trigger_scan.py --path /path/to/new_file.xlsx
+```
+
+### 手动触发
+
+```bash
+# 增量扫描
+python3 data_lib_scanner.py --quick
+
+# 全量扫描
+python3 data_lib_scanner.py --full
+
+# 触发扫描（带自动 graphify）
+python3 trigger_scan.py --dir /path/to/new_folder/
+```
+
+---
+
+## Graphify 图谱自动更新
+
+```
+写入触发 → data_lib_scanner.py --quick → 更新 data_index.json
+                                          ↓
+                                  graphify_job.py --enqueue（作业入队）
+                                          ↓
+                                  cron 每分钟检查 → --dequeue
+                                          ↓
+                                  更新 graphify-out/graph.json
+```
+
+```bash
+# 查看图谱队列状态
+python3 graphify_job.py --status
+
+# 强制立即构建图谱
+python3 graphify_job.py --run-now
+```
+
+---
+
+## 文件类型解析支持
+
+| 类型 | 解析方式 |
+|------|---------|
+| `.xlsx` / `.xlsm` | openpyxl 读工作表名 + 列头 |
+| `.pdf` | opendataloader 提取全文 |
+| `.pptx` / `.ppt` | python-pptx 提取幻灯片标题 |
+| `.json` | 结构化字段提取 |
+| `.csv` | 直接读列头 |
+| 其他 | 文件名解析 |
+
+---
+
+## 批号提取规则
+
+1. **文件名匹配** — 正则提取 `LMSxxx`、`Lot-xxx`、`批号xxx`、`20xxxxxx` 等格式
+2. **Excel内容扫描** — 扫描含"批号"列的单元格，提取所有批号值
+3. **路径推断** — 文件所在目录的父级药物名作为默认属性
+
+---
+
+## 依赖
+
+| 工具 | 作用 |
+|-----|------|
+| `openpyxl` | Excel 解析 |
+| `python-pptx` | PPT 解析 |
+| `graphify`（可选） | 知识图谱构建 |
+
+---
+
+## 版本历史
+
+| 版本 | 日期 | 变更 |
+|------|------|------|
+| **v1.0.0** | **2026-04-24** | **初始版本：索引构建 + 多维度检索 + graphify触发** |
+
+---
+
+## 配置项
+
+```python
+KB_ROOT = "/home/wangyc/Documents/工作/0 库/药品数据信息库"
+INDEX_FILE = os.path.join(KB_ROOT, "data_index.json")
+GRAPHIFY_OUTPUT = os.path.join(KB_ROOT, "graphify-out")
+JOB_QUEUE_DIR = os.path.join(os.path.dirname(__file__), "..", "jobs")
+```
