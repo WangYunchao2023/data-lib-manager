@@ -332,20 +332,24 @@ def extract_test_results_structured(entries):
 
 
 def enrich_batch_index_with_results(batch_index, structured_results):
-    """将结构化检测结果充实到 batch_index 的每个批次中"""
-    for batch_id, test_map in structured_results.items():
-        # 找到 batch_index 中对应的批次（可能以主批次号如 LMS002 存在）
-        if batch_id in batch_index:
-            batch_index[batch_id]['test_results'] = test_map
+    """"将结构化检测结果充实到 batch_index 的每个批次中
+    结构: batch_index[main_batch]['test_results']['LMS002-260401-05'] = {item: [entries]}
+    即按子批次号组织，同一主批次下的所有子批次检测结果都汇聚在一起
+    """
+    for sub_batch_id, item_map in structured_results.items():
+        if not item_map:
             continue
-        # 尝试模糊匹配：batch_id 的前缀（如 LMS002-260401-05 → LMS002）
-        if '-' in batch_id:
-            prefix = batch_id.split('-')[0]  # LMS002
-            if prefix in batch_index:
-                if 'test_results' not in batch_index[prefix]:
-                    batch_index[prefix]['test_results'] = {}
-                batch_index[prefix]['test_results'][batch_id] = test_map
+        # sub_batch_id 形如 LMS002-260401-05
+        # 提取主批次号
+        main_batch = sub_batch_id.split('-')[0] if '-' in sub_batch_id else sub_batch_id
 
+        if main_batch not in batch_index:
+            # 未知批次，建立新条目
+            batch_index[main_batch] = {'test_results': {}}
+        if 'test_results' not in batch_index[main_batch]:
+            batch_index[main_batch]['test_results'] = {}
+        # 每个子批次号独立键
+        batch_index[main_batch]['test_results'][sub_batch_id] = item_map
     return batch_index
 
 

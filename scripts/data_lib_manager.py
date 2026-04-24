@@ -73,28 +73,34 @@ def query_index(data, keyword=None, batch=None, drug=None, study_type=None,
                 print(f"涉及日期: {', '.join(dates[:10])}")
 
             # 显示提取的结构化检测结果
+            # 结构: {sub_batch_id: {item_name: [result_entries]}}
             test_results = info.get('test_results', {})
             if test_results:
                 print(f"\n{'='*60}")
                 print(f"检测结果（已提取数值）:")
-                for sub_batch, item_map in sorted(test_results.items()):
-                    print(f"\n  子批 {sub_batch}:")
-                    for item_name, results in sorted(item_map.items()):
-                        # 按日期排序
-                        results_sorted = sorted(results, key=lambda x: x.get('test_date') or '')
-                        vals = []
-                        for r in results_sorted:
+                main_batch = batch  # e.g. 'LMS002'
+                # 按子批次号排序
+                for sub_batch_id, item_map in sorted(test_results.items()):
+                    if not item_map:
+                        continue
+                    # 跳过主批次自身键（来自原始数据文件，无子批次信息）
+                    if sub_batch_id == main_batch:
+                        continue
+                    print(f"\n  子批 {sub_batch_id}:")
+                    # 按检测项排序
+                    for item_name, entries in sorted(item_map.items()):
+                        if not entries:
+                            continue
+                        entries_sorted = sorted(entries, key=lambda x: (x.get('test_date') or '', x.get('conditions') or ''))
+                        print(f"    【{item_name}】")
+                        for r in entries_sorted:
                             date = r.get('test_date', 'N/A')
                             cond = r.get('conditions', '')
                             rerun = ' [复检]' if r.get('is_rerun') else ''
-                            val = r.get('report_value')
+                            val = r.get('report_value') or r.get('value', '?')
                             unit = r.get('unit', '%')
                             cond_str = f" [{cond}]" if cond else ''
-                            vals.append(f"{date}{cond_str}{rerun}: {val}{unit}")
-                        if vals:
-                            print(f"    {item_name}: {vals[0]}")
-                            for v in vals[1:]:
-                                print(f"             {v}")
+                            print(f"      {date}{cond_str}{rerun}: {val}{unit}")
             print()
         else:
             print(f"未找到批号: {batch}")
