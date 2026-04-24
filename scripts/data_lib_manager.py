@@ -66,11 +66,35 @@ def query_index(data, keyword=None, batch=None, drug=None, study_type=None,
 
             test_items = info.get('test_items', [])
             if test_items:
-                print(f"\n检测项目: {', '.join(test_items)}")
+                print(f"\n检测项目（推断）: {', '.join(test_items)}")
 
             dates = info.get('dates', [])
             if dates:
                 print(f"涉及日期: {', '.join(dates[:10])}")
+
+            # 显示提取的结构化检测结果
+            test_results = info.get('test_results', {})
+            if test_results:
+                print(f"\n{'='*60}")
+                print(f"检测结果（已提取数值）:")
+                for sub_batch, item_map in sorted(test_results.items()):
+                    print(f"\n  子批 {sub_batch}:")
+                    for item_name, results in sorted(item_map.items()):
+                        # 按日期排序
+                        results_sorted = sorted(results, key=lambda x: x.get('test_date') or '')
+                        vals = []
+                        for r in results_sorted:
+                            date = r.get('test_date', 'N/A')
+                            cond = r.get('conditions', '')
+                            rerun = ' [复检]' if r.get('is_rerun') else ''
+                            val = r.get('report_value')
+                            unit = r.get('unit', '%')
+                            cond_str = f" [{cond}]" if cond else ''
+                            vals.append(f"{date}{cond_str}{rerun}: {val}{unit}")
+                        if vals:
+                            print(f"    {item_name}: {vals[0]}")
+                            for v in vals[1:]:
+                                print(f"             {v}")
             print()
         else:
             print(f"未找到批号: {batch}")

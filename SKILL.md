@@ -1,11 +1,12 @@
 ---
 name: data-lib-manager
-version: 1.0.0
+version: 1.1.0
 version_date: 2026-04-24
 description: |
   药品数据信息库管理与检索工具。
   功能：索引构建 → 多维度检索（批号/药物/检测项/文件类型）→ 自动触发 graphify 图谱更新
   触发条件：用户提到"查药品库"、"找某批号"、"查某药物检测数据"、"药品数据信息库检索"时使用。
+  watch dog监控：检测到文件变化自动触发扫描，无需其它Agent/Skill调用触发脚本。
 ---
 
 # SKILL.md - 药品数据信息库管理器 (v1.0.0)
@@ -119,12 +120,28 @@ python3 data_lib_manager.py --drug 黄体酮 --test-item 有关物质 --cross-ba
 
 ## 索引更新触发机制
 
-### 自动触发（推荐）
+### 自动触发（watchdog 监控，零代码依赖）
 
-其它 Agent/Skill 在写入文件后，调用：
+后台监控进程 `watch_data_lib.py` 监控整个库目录（递归），检测到任意新增/修改文件后，自动触发增量扫描 + graphify 图谱更新。
+
+**watchdog 检测 → 自动增量扫描 → 自动 graphify 更新**
 
 ```bash
-python3 trigger_scan.py --path /path/to/new_file.xlsx
+# 启动前台监控（测试用）
+python3 watch_data_lib.py
+
+# 启动后台监控（systemd 服务，开机自启）
+# 复制服务文件
+cp watch-data-lib.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable watch-data-lib.service
+systemctl --user start watch-data-lib.service
+
+# 查看状态
+systemctl --user status watch-data-lib.service
+
+# 查看日志
+tail -f /tmp/watch_data_lib.log
 ```
 
 ### 手动触发
@@ -136,8 +153,8 @@ python3 data_lib_scanner.py --quick
 # 全量扫描
 python3 data_lib_scanner.py --full
 
-# 触发扫描（带自动 graphify）
-python3 trigger_scan.py --dir /path/to/new_folder/
+# 触发扫描（显式路径）
+python3 trigger_scan.py --path /path/to/new_file.xlsx
 ```
 
 ---
@@ -191,6 +208,7 @@ python3 graphify_job.py --run-now
 |-----|------|
 | `openpyxl` | Excel 解析 |
 | `python-pptx` | PPT 解析 |
+| `watchdog` | 文件系统监控，自动触发更新 |
 | `graphify`（可选） | 知识图谱构建 |
 
 ---

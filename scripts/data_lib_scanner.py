@@ -48,6 +48,9 @@ SUPPORTED_EXTENSIONS = {
     '.md': 'markdown',
 }
 
+# 扫描时排除的文件（索引自身产物，不应被索引）
+EXCLUDED_BASENAMES = {'data_index.json', 'test_results.json', 'guidance_index.json'}
+
 # ─────────────────────────────────────────────
 # 工具函数
 # ─────────────────────────────────────────────
@@ -301,6 +304,51 @@ def extract_dates_from_file(filepath):
 # ─────────────────────────────────────────────
 # 主扫描流程
 # ─────────────────────────────────────────────
+
+def extract_test_results_structured(entries):
+    """从 entries 中的 Excel 文件提取结构化检测结果，
+    返回: {batch_id: {test_item: [result_entries]}}
+    同时生成 test_results.json 到 KB_ROOT
+    """
+    excel_files = [e['file_path'] for e in entries if e.get('file_type') == 'excel']
+    if not excel_files:
+        return {}
+
+    try:
+        # 复用 extract_test_results.py 的核心函数
+        sys.path.insert(0, os.path.dirname(__file__))
+        from extract_test_results import build_structured_results
+        structured = build_structured_results(excel_files)
+
+        # 同时保存一份结构化 JSON
+        results_file = os.path.join(KB_ROOT, "test_results.json")
+        with open(results_file, 'w', encoding='utf-8') as f:
+            json.dump(structured, f, ensure_ascii=False, indent=2)
+        log(f"检测结果已提取: {results_file}")
+        return structured
+    except Exception as e:
+        log(f"检测结果提取失败: {e}")
+        return {}
+
+
+def enrich_batch_index_with_results(batch_index, structured_results):
+    """将结构化检测结果充实到 batch_index 的每个批次中"""
+    for batch_id, test_map in structured_results.items():
+        # 找到 batch_index 中对应的批次（可能以主批次号如 LMS002 存在）
+        if batch_id in batch_index:
+            batch_index[batch_id]['test_results'] = test_map
+            continue
+        # 尝试模糊匹配：batch_id 的前缀（如 LMS002-260401-05 → LMS002）
+        if '-' in batch_id:
+            prefix = batch_id.split('-')[0]  # LMS002
+            if prefix in batch_index:
+                if 'test_results' not in batch_index[prefix]:
+                    batch_index[prefix]['test_results'] = {}
+                batch_index[prefix]['test_results'][batch_id] = test_map
+
+    return batch_index
+
+
 def full_scan():
     """全量扫描"""
     log("开始全量扫描...")
@@ -311,6 +359,8 @@ def full_scan():
         # 跳过 graphify-out 和 jobs 目录
         dirs[:] = [d for d in dirs if d not in ['graphify-out', 'jobs', '__pycache__']]
         for filename in files:
+            if filename in EXCLUDED_BASENAMES:
+                continue
             ext = os.path.splitext(filename)[1].lower()
             if ext not in SUPPORTED_EXTENSIONS:
                 continue
@@ -325,6 +375,12 @@ def full_scan():
                 log(f"扫描失败 {filepath}: {e}")
 
     batch_index = build_batch_index(entries)
+
+    # 提取结构化检测结果
+    log("提取检测结果数值...")
+    structured_results = extract_test_results_structured(entries)
+    if structured_results:
+        batch_index = enrich_batch_index_with_results(batch_index, structured_results)
 
     index_data = {
         "version": "1.0.0",
@@ -406,6 +462,36 @@ def quick_scan(trigger_path=None):
         index_data['last_updated'] = datetime.now().strftime('%Y-%m-%dT%H:%M:%S+08:00')
         index_data['total_files'] = len(index_data['entries'])
         index_data['total_batches'] = len(index_data['batch_index'])
+
+        # 增量提取新 Excel 文件的检测结果
+        new_excel = [e for e in new_entries if e.get('file_type') == 'excel']
+        if new_excel:
+            log(f"提取新增检测结果 ({len(new_excel)} 个Excel)...")
+            new_files = [e['file_path'] for e in new_excel]
+            try:
+                sys.path.insert(0, os.path.dirname(__file__))
+                from extract_test_results import build_structured_results
+                structured = build_structured_results(new_files)
+                if structured:
+                    index_data['batch_index'] = enrich_batch_index_with_results(
+                        index_data['batch_index'], structured)
+                results_file = os.path.join(KB_ROOT, "test_results.json")
+                with open(results_file, 'w', encoding='utf-8') as f:
+                    all_structured = structured
+                    # 合并已有的 test_results
+                    existing = {}
+                    for batch_id, batch_info in index_data['batch_index'].items():
+                        if 'test_results' in batch_info:
+                            existing[batch_id] = batch_info['test_results']
+                    all_structured = existing
+                    # 重新从全部 entries 构建完整结果
+                    all_structured = build_structured_results(
+                        [e['file_path'] for e in index_data['entries'] if e.get('file_type') == 'excel']
+                    )
+                    with open(results_file, 'w', encoding='utf-8') as rf:
+                        json.dump(all_structured, rf, ensure_ascii=False, indent=2)
+            except Exception as e:
+                log(f"检测结果提取失败: {e}")
 
         with open(INDEX_FILE, 'w', encoding='utf-8') as f:
             json.dump(index_data, f, ensure_ascii=False, indent=2)
