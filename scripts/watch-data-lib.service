@@ -1,0 +1,16 @@
+[Unit]
+Description=Watch 药品数据信息库 for changes
+After=network.target
+
+[Service]
+Type=simple
+User=wangyc
+ExecStart=/usr/bin/python3 /home/wangyc/.openclaw/workspace/skills/data-lib-manager/scripts/watch_data_lib.py
+WorkingDirectory=/home/wangyc/.openclaw/workspace/skills/data-lib-manager/scripts
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/tmp/watch_data_lib.log
+StandardError=append:/tmp/watch_data_lib.log
+
+[Install]
+WantedBy=default.target
